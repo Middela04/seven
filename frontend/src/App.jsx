@@ -327,8 +327,10 @@ function QueueScreen({ user, socket, onMatch, onEditProfile }) {
 
   useEffect(() => {
     if (!socket) return;
+    // Remove any stale listeners before re-registering
+    socket.off("match_found");
     socket.emit("join_queue", user);
-    socket.on("match_found", onMatch);
+    socket.once("match_found", onMatch);
     const dotIv = setInterval(() => setDots(x => (x + 1) % 4), 500);
     pctTimer.current = setInterval(() => setPct(x => Math.min(x + Math.random() * 1.5, 93)), 800);
     return () => {
@@ -337,7 +339,7 @@ function QueueScreen({ user, socket, onMatch, onEditProfile }) {
       clearInterval(dotIv);
       clearInterval(pctTimer.current);
     };
-  }, [socket]);
+  }, [socket, onMatch]);
 
   const goToInvite = async () => {
     socket?.emit("leave_queue");
@@ -871,18 +873,19 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [email, setEmail] = useState("");
   const [roomInfo, setRoomInfo] = useState(null);
-  const socketRef = useRef(null);
+  const [socket, setSocket] = useState(null);
 
   useEffect(() => {
     const s = io(BACKEND_URL, { transports: ["websocket", "polling"] });
-    socketRef.current = s;
-    // Check for invite in URL
+    s.on("connect", () => {
+      console.log("Socket connected:", s.id);
+      setSocket(s);
+    });
+    s.on("reconnect", () => setSocket(s));
     const invite = new URLSearchParams(window.location.search).get("invite");
     if (invite) sessionStorage.setItem("pendingInvite", invite);
     return () => s.disconnect();
   }, []);
-
-  const socket = socketRef.current;
   const karmaUser = user ? { ...user, karma: user.karma ?? 72 } : null;
 
   const handleMatch = useCallback((info) => {
@@ -894,11 +897,11 @@ export default function App() {
     const fullUser = { ...u, karma: 72 };
     setUser(fullUser);
     const invite = sessionStorage.getItem("pendingInvite");
-    if (invite) {
+    if (invite && socket) {
       sessionStorage.removeItem("pendingInvite");
-      socket?.emit("claim_invite", { inviteCode: invite, user: fullUser });
-      socket?.once("match_found", handleMatch);
-      socket?.once("invite_error", () => { });
+      socket.off("match_found");
+      socket.emit("claim_invite", { inviteCode: invite, user: fullUser });
+      socket.once("match_found", handleMatch);
     }
     setScreen(SCREEN.PREFERENCES);
   };
